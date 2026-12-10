@@ -1,10 +1,6 @@
-from flask import Flask, render_template,jsonify
-import yfinance as yf
+from flask import Flask, render_template, request, redirect, url_for, session, flash, jsonify
 import os
-from yahooquery import Screener
-from flask import Flask, render_template, request, redirect, url_for, flash
 import sqlite3
-from flask import Flask, render_template, request, redirect, url_for, session, flash
 import random
 import string
 from database import create_db_if_not_exists,get_db_connection
@@ -22,7 +18,10 @@ app.config['MAIL_USE_TLS'] = True                       # Use TLS for security
 app.config['MAIL_USERNAME'] = os.environ.get('MAIL_USERNAME')
 app.config['MAIL_PASSWORD'] = os.environ.get('MAIL_PASSWORD')
 app.config['MAIL_DEFAULT_SENDER'] = os.environ.get('MAIL_USERNAME')
-app.config['MAIL_MAX_EMAILS'] = 50                      
+app.config['MAIL_MAX_EMAILS'] = 50
+
+# Without a key Alpha Vantage only serves sample data for IBM
+ALPHAVANTAGE_API_KEY = os.environ.get('ALPHAVANTAGE_API_KEY', 'demo')
 
 # Initialize Mail extension
 mail = Mail(app)
@@ -105,7 +104,7 @@ def delete_user(user_id):
 
 @app.route('/registerpage')
 def registerpage():
-    return render_template("register.html", methods=['POST'])
+    return redirect(url_for('register'))
 
 @app.route('/register', methods=['GET', 'POST'])
 def register():
@@ -115,13 +114,13 @@ def register():
         password = request.form.get('password')
         cpassword = request.form.get('cpassword')
         captcha_input = request.form.get('captcha')
-        captcha_generated = session.get('captcha')
+        captcha_generated = session.pop('captcha', None)
         # Server-side validation
         if password != cpassword:
             flash("Passwords do not match.", "error")
             return redirect(url_for('register'))
         
-        if captcha_input != captcha_generated:
+        if not captcha_generated or captcha_input != captcha_generated:
             flash("Invalid CAPTCHA. Please try again.", "error")
             return redirect(url_for('register'))
         # Hash the password for security
@@ -289,14 +288,13 @@ def add_amount():
 
 # Function to fetch Top Gainers and Losers
 def fetch_stock_data():
-    api_key = 'demo'  # Replace with your API key
     url = 'https://www.alphavantage.co/query'
     # URL for fetching Top Gainers and Losers
-    stock_data_url = f'{url}?function=TOP_GAINERS_LOSERS&apikey={api_key}'
+    stock_data_url = f'{url}?function=TOP_GAINERS_LOSERS&apikey={ALPHAVANTAGE_API_KEY}'
 
     try:
         # Make the API request
-        response = requests.get(stock_data_url)
+        response = requests.get(stock_data_url, timeout=10)
         data = response.json()  # Convert the response to JSON
 
         # Extract the data for top gainers and losers from the response
@@ -310,7 +308,7 @@ def fetch_stock_data():
             'top_losers': top_losers,
             'most_actively_traded':most_actively_traded
         }
-    except requests.exceptions.RequestException as e:
+    except (requests.exceptions.RequestException, ValueError) as e:
         print(f"Error fetching data: {e}")
         return {
             'top_gainers': [],
@@ -328,10 +326,13 @@ def report():
 
 # Fetch options data
 def fetch_options_data(search):
-    api_key = "demo"  # Replace with your actual API key
-    url = f'https://www.alphavantage.co/query?function=HISTORICAL_OPTIONS&symbol={search}&apikey={api_key}'
-    response = requests.get(url, timeout=10)
-    return response.json().get("data", [])
+    url = 'https://www.alphavantage.co/query'
+    params = {'function': 'HISTORICAL_OPTIONS', 'symbol': search, 'apikey': ALPHAVANTAGE_API_KEY}
+    try:
+        return requests.get(url, params=params, timeout=10).json().get("data", [])
+    except (requests.exceptions.RequestException, ValueError) as e:
+        print(f"Error fetching options: {e}")
+        return []
 
 @app.route('/transaction', methods=['POST'])
 def transaction():
@@ -525,7 +526,7 @@ def logout():
 
 if __name__ == "__main__":
     create_db_if_not_exists()
-    app.run(debug=True)
+    app.run()
 
 
 

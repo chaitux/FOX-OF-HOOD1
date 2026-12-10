@@ -48,6 +48,7 @@ export MAIL_USERNAME='you@gmail.com'
 export MAIL_PASSWORD='your-gmail-app-password'
 export ADMIN_EMAIL='admin@example.com'
 export ADMIN_PASSWORD='choose-an-admin-password'
+export ALPHAVANTAGE_API_KEY='your-alpha-vantage-key'
 ```
 
 The admin pages stay locked if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are not set.
@@ -62,6 +63,6 @@ The app creates `database.db` on first start and serves on http://127.0.0.1:5000
 
 ## Notes
 
-- The Alpha Vantage key is set to `demo`, which only returns sample data.
-  Put your own free key in `fetch_stock_data` and `fetch_options_data`.
+- Without `ALPHAVANTAGE_API_KEY` the app uses the `demo` key, which only returns
+  sample data for IBM. Get a free key at alphavantage.co.
 - The HTML templates (`templates/*.html`) are not in this repository yet.
