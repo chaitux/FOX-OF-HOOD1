@@ -7,17 +7,20 @@ their wallet balance. Market data comes from the Alpha Vantage API.
 ## Features
 
 - Registration with a server-generated CAPTCHA and a welcome email
-- Login, logout, profile page and password recovery by email
+- Passwords stored as salted hashes (Werkzeug)
+- Login, logout, profile page, and password reset by email (sends a new
+  temporary password)
 - Virtual wallet: add funds, balance checked on every buy
 - Options lookup by ticker (Alpha Vantage `HISTORICAL_OPTIONS`)
-- Buy and sell option contracts; sells close or reduce the open position
+- Buy at the ask and sell at the bid from market data; sells close the oldest
+  open buys first
 - Transaction history per user
 - Market report: top gainers, top losers, most actively traded
-- Admin dashboard to list and delete users
+- Admin dashboard to list and delete users (and their wallet and trades)
 
 ## Tech stack
 
-Python, Flask, SQLite, Flask-Mail, cryptography (Fernet), Alpha Vantage API.
+Python, Flask, SQLite, Flask-Mail, Alpha Vantage API.
 
 ## Project layout
 
@@ -43,7 +46,11 @@ Set these environment variables (email features need a Gmail app password):
 export SECRET_KEY='any-long-random-string'
 export MAIL_USERNAME='you@gmail.com'
 export MAIL_PASSWORD='your-gmail-app-password'
+export ADMIN_EMAIL='admin@example.com'
+export ADMIN_PASSWORD='choose-an-admin-password'
 ```
+
+The admin pages stay locked if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are not set.
 
 Run it:
 

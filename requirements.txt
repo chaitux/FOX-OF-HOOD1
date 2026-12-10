@@ -1,6 +1,5 @@
 Flask
 Flask-Mail
-cryptography
 requests
 yfinance
 yahooquery

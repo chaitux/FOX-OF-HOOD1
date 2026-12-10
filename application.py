@@ -11,7 +11,6 @@ from database import create_db_if_not_exists,get_db_connection
 from werkzeug.security import generate_password_hash
 from werkzeug.security import check_password_hash
 from flask_mail import Mail, Message
-from cryptography.fernet import Fernet
 import requests
 
 app = Flask(__name__)
@@ -43,10 +42,10 @@ def send_email(subject, recipient, body):
         return "Failed to send email"
 
 
-# Dummy admin credentials (replace with your own secure method, like a database)
+# Admin login comes from the environment; admin pages stay locked if unset
 ADMIN_CREDENTIALS = {
-    'email': 'admin@gmail.com',
-    'password': 'admin'
+    'email': os.environ.get('ADMIN_EMAIL'),
+    'password': os.environ.get('ADMIN_PASSWORD')
 }
 
 @app.route('/')
@@ -63,7 +62,9 @@ def admin_login():
         email = request.form.get('email')
         password = request.form.get('password')
         
-        if email == ADMIN_CREDENTIALS['email'] and password == ADMIN_CREDENTIALS['password']:
+        if ADMIN_CREDENTIALS['email'] and ADMIN_CREDENTIALS['password'] and \
+                email == ADMIN_CREDENTIALS['email'] and password == ADMIN_CREDENTIALS['password']:
+            session['admin'] = True
             flash("Login successful!", "success")
             return redirect(url_for('admin_dashboard'))
         else:
@@ -73,6 +74,8 @@ def admin_login():
 
 @app.route('/admin_dashboard')
 def admin_dashboard():
+    if not session.get('admin'):
+        return redirect(url_for('admin_login'))
     # Connect to the SQLite database
     conn = get_db_connection()
     
@@ -87,12 +90,15 @@ def admin_dashboard():
 
 @app.route('/delete_user/<int:user_id>', methods=['POST'])
 def delete_user(user_id):
+    if not session.get('admin'):
+        return redirect(url_for('admin_login'))
     conn = get_db_connection()
-    conn.execute('DELETE FROM users WHERE id = ?', (user_id,))
-    user = conn.execute('SELECT * FROM users WHERE id= ?', (user_id,)).fetchone()
-    conn.execute('DELETE FROM transactions WHERE user = ?', (user,))
-    conn.execute('DELETE FROM wallet WHERE user = ?', (user,))
-    conn.commit()
+    user = conn.execute('SELECT username FROM users WHERE id = ?', (user_id,)).fetchone()
+    if user:
+        conn.execute('DELETE FROM transactions WHERE user = ?', (user['username'],))
+        conn.execute('DELETE FROM wallet WHERE user = ?', (user['username'],))
+        conn.execute('DELETE FROM users WHERE id = ?', (user_id,))
+        conn.commit()
     conn.close()
     return redirect(url_for('admin_dashboard'))
 
@@ -110,12 +116,6 @@ def register():
         cpassword = request.form.get('cpassword')
         captcha_input = request.form.get('captcha')
         captcha_generated = session.get('captcha')
-        print(f"Username: {username}")
-        print(f"Email: {email}")
-        print(f"Password: {password}")
-        print(f"Confirm Password: {cpassword}")
-        print(f"CAPTCHA Input: {captcha_input}")
-        print(f"CAPTCHA Generated: {captcha_generated}")
         # Server-side validation
         if password != cpassword:
             flash("Passwords do not match.", "error")
@@ -124,23 +124,21 @@ def register():
         if captcha_input != captcha_generated:
             flash("Invalid CAPTCHA. Please try again.", "error")
             return redirect(url_for('register'))
-        key = Fernet.generate_key()
-        cipher_suite = Fernet(key)
         # Hash the password for security
-        hashed_password = cipher_suite.encrypt(password.encode())
+        hashed_password = generate_password_hash(password)
 
         # Save to SQLite database
         try:
             conn = get_db_connection()
             conn.execute(
                 'INSERT INTO users (username, email, password,key) VALUES (?, ?, ?,?)',
-                (username, email, hashed_password,key)
+                (username, email, hashed_password, '')
             )
             conn.commit()
             conn.close()
             flash("Registration successful!", "success")
             subject = "Welcome to FOX OF HOOD!"
-            body = """
+            body = f"""
 Hello {username},
 
 Thank you for registering with FOX OF HOOD! We're excited to have you on board. Here are a few things you can do with your account:
@@ -174,14 +172,16 @@ def forgot_password():
         # Connect to the database and fetch user details
         conn = get_db_connection()
         user = conn.execute('SELECT * FROM users WHERE email = ?', (email,)).fetchone()
+        if user:
+            # Stored passwords are hashed, so send a new temporary one
+            passw = ''.join(random.SystemRandom().choices(string.ascii_letters + string.digits, k=12))
+            conn.execute('UPDATE users SET password = ? WHERE id = ?', (generate_password_hash(passw), user['id']))
+            conn.commit()
         conn.close()
-        cipher_suite = Fernet(user['key'])
-        passw=cipher_suite.decrypt(user['password']).decode()
-        #passw=cipher_suite.decrypt(user['password']).decode()
         if user:
             # Prepare email details
             subject = "FOX OF HOOD! User Account Recovery"
-            body = f"Hello {user['username']},\n\nYour login details are:\nUsername: {user['username']}\nPassword: {passw}\n\nThank you for being part of FOX OF HOOD!"
+            body = f"Hello {user['username']},\n\nYour password has been reset.\nUsername: {user['username']}\nTemporary password: {passw}\n\nThank you for being part of FOX OF HOOD!"
             
             # Send the email
             send_email(subject, email, body)
@@ -200,17 +200,11 @@ def login():
     if request.method == 'POST':
         username = request.form.get('username')
         password = request.form.get('password')
-        print(username,password)
         # Fetch the user from the database
         conn = get_db_connection()
         user = conn.execute('SELECT * FROM users WHERE username = ?', (username,)).fetchone()
         conn.close()
-        print(user['password'])
-        #cipher_suite.encrypt(password.encode())
-        cipher_suite = Fernet(user['key'])
-        passw=cipher_suite.decrypt(user['password']).decode()
-        print(passw)
-        if user and passw== password:
+        if user and check_password_hash(user['password'], password):
             session['username'] = user['username']  # Store username in session
             flash("Login successful!", "success")
             return redirect(url_for('homeuser'))  # Redirect to home page after successful login
@@ -260,6 +254,9 @@ def add_amount():
     
     # Get the amount from the form
     amount_to_add = request.form.get('amount', type=int)
+    if not amount_to_add or amount_to_add <= 0:
+        flash("Enter an amount greater than 0.", "danger")
+        return redirect(url_for('profile'))
     
     # Update the wallet in the database
     conn = get_db_connection()
@@ -333,7 +330,7 @@ def report():
 def fetch_options_data(search):
     api_key = "demo"  # Replace with your actual API key
     url = f'https://www.alphavantage.co/query?function=HISTORICAL_OPTIONS&symbol={search}&apikey={api_key}'
-    response = requests.get(url)
+    response = requests.get(url, timeout=10)
     return response.json().get("data", [])
 
 @app.route('/transaction', methods=['POST'])
@@ -344,16 +341,28 @@ def transaction():
         username = session['username']
     else:
         return jsonify({"error": "User not logged in"}), 401
-    print(username)
 
     # Validate input data
-    required_fields = ['contractID', 'symbol', 'type', 'action', 'quantity', 'price']
-    if not all(field in data for field in required_fields):
+    required_fields = ['contractID', 'symbol', 'action', 'quantity']
+    if not data or not all(field in data for field in required_fields):
         return jsonify({"error": "Missing fields in request"}), 400
+    try:
+        quantity = int(data['quantity'])
+    except (TypeError, ValueError):
+        return jsonify({"error": "Quantity must be a whole number"}), 400
+    if quantity <= 0:
+        return jsonify({"error": "Quantity must be greater than 0"}), 400
 
+    # Price comes from the market data, not from the request
+    contract = next((c for c in fetch_options_data(data['symbol']) if c.get('contractID') == data['contractID']), None)
+    if contract is None:
+        return jsonify({"error": "Contract not found"}), 404
+    action = data['action'].lower()
+    price = float(contract['ask'] if action == 'buy' else contract['bid'])
+
+    conn = get_db_connection()
     try:
         # Fetch user's current wallet balance
-        conn = get_db_connection()
         user_balance = conn.execute(
             'SELECT amount FROM wallet WHERE user = ?', (username,)
         ).fetchone()
@@ -362,14 +371,12 @@ def transaction():
             return jsonify({"error": "User not found"}), 404
 
         balance = user_balance['amount']
-        print(f"Current wallet for {username}: {balance}")
 
         # Calculate the total amount involved in the transaction
-        total_amount = float(data['quantity']) * float(data['price'])
+        total_amount = quantity * price
 
-        if data['action'].lower() == 'buy':
+        if action == 'buy':
             # Deduct amount for 'buy' action
-            ask_price = float(data['price'])  # Assuming price is the ask price
             if balance < total_amount:
                 return jsonify({"error": "Insufficient funds"}), 400
             # Deduct from wallet
@@ -385,39 +392,43 @@ def transaction():
                 INSERT INTO transactions (contractID, symbol, type, action, quantity, price, user, isactive)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ''',
-                (data['contractID'], data['symbol'], data['type'], data['action'], data['quantity'], data['price'], username, 1)
+                (data['contractID'], contract['symbol'], contract['type'], action, quantity, price, username, 1)
             )
 
-        elif data['action'].lower() == 'sell':
-            # Check if user has an active contract (isactive = 1) for the contract they want to sell
-            active_contract = conn.execute(
-                'SELECT id, quantity FROM transactions WHERE user = ? AND contractID = ? AND isactive = 1',
+        elif action == 'sell':
+            # Check the user holds enough of this contract across all open buys
+            active_contracts = conn.execute(
+                'SELECT id, quantity FROM transactions WHERE user = ? AND contractID = ? AND isactive = 1 ORDER BY id',
                 (username, data['contractID'])
-            ).fetchone()
+            ).fetchall()
 
-            if active_contract is None or active_contract['quantity'] < data['quantity']:
+            if sum(row['quantity'] for row in active_contracts) < quantity:
                 return jsonify({"error": "Not enough active contracts to sell"}), 400
 
             # Add amount for 'sell' action
-            bid_price = float(data['price'])  # Assuming price is the bid price
             new_balance = balance + total_amount
             conn.execute(
                 'UPDATE wallet SET amount = ? WHERE user = ?',
                 (new_balance, username)
             )
 
-            # Mark the sold contract as inactive and adjust quantity
-            new_quantity = active_contract['quantity'] - data['quantity']
-            if new_quantity == 0:
-                conn.execute(
-                    'UPDATE transactions SET isactive = 0 WHERE id = ?',
-                    (active_contract['id'],)
-                )
-            else:
-                conn.execute(
-                    'UPDATE transactions SET quantity = ?, isactive = 1 WHERE id = ?',
-                    (new_quantity, active_contract['id'])
-                )
+            # Close the oldest open buys first, reducing the last one if partly sold
+            remaining = quantity
+            for row in active_contracts:
+                if remaining == 0:
+                    break
+                sold = min(row['quantity'], remaining)
+                remaining -= sold
+                if sold == row['quantity']:
+                    conn.execute(
+                        'UPDATE transactions SET isactive = 0 WHERE id = ?',
+                        (row['id'],)
+                    )
+                else:
+                    conn.execute(
+                        'UPDATE transactions SET quantity = ? WHERE id = ?',
+                        (row['quantity'] - sold, row['id'])
+                    )
 
             # Insert the new sell transaction with isactive = 0
             conn.execute(
@@ -425,26 +436,29 @@ def transaction():
                 INSERT INTO transactions (contractID, symbol, type, action, quantity, price, user, isactive)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ''',
-                (data['contractID'], data['symbol'], data['type'], data['action'], data['quantity'], data['price'], username, 0)
+                (data['contractID'], contract['symbol'], contract['type'], action, quantity, price, username, 0)
             )
 
         else:
             return jsonify({"error": "Invalid action. Use 'buy' or 'sell'"}), 400
 
         conn.commit()
-        conn.close()
 
         return jsonify({"message": "Transaction successful"}), 201
     except Exception as e:
         return jsonify({"error": f"An error occurred: {e}"}), 500
+    finally:
+        conn.close()
 
 
 @app.route('/transactions', methods=['GET'])
 def get_transactions():
-    """Fetches all transactions from the SQLite database."""
+    """Fetches the logged-in user's transactions from the SQLite database."""
+    if 'username' not in session:
+        return jsonify({"error": "User not logged in"}), 401
     try:
         conn = get_db_connection()
-        transactions = conn.execute('SELECT * FROM transactions').fetchall()
+        transactions = conn.execute('SELECT * FROM transactions WHERE user = ?', (session['username'],)).fetchall()
         conn.close()
 
         # Format transactions into a JSON-friendly list
