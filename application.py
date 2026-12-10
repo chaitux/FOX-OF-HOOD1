@@ -15,14 +15,14 @@ from cryptography.fernet import Fernet
 import requests
 
 app = Flask(__name__)
-app.secret_key = 'your_secret_key'
+app.secret_key = os.environ.get('SECRET_KEY', 'dev-only-change-me')
 
 app.config['MAIL_SERVER'] = 'smtp.gmail.com'            # Your SMTP server
 app.config['MAIL_PORT'] = 587                           # Common port for TLS
 app.config['MAIL_USE_TLS'] = True                       # Use TLS for security
-app.config['MAIL_USERNAME'] = 'chandanasatwika@gmail.com'    # Your email address
-app.config['MAIL_PASSWORD'] = 'nbjlnyqkjtkshalx'           # Your email password
-app.config['MAIL_DEFAULT_SENDER'] = ('chandana', 'chandanasatwika@gmail.com')
+app.config['MAIL_USERNAME'] = os.environ.get('MAIL_USERNAME')
+app.config['MAIL_PASSWORD'] = os.environ.get('MAIL_PASSWORD')
+app.config['MAIL_DEFAULT_SENDER'] = os.environ.get('MAIL_USERNAME')
 app.config['MAIL_MAX_EMAILS'] = 50                      
 
 # Initialize Mail extension
